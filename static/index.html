@@ -71,6 +71,7 @@ async function auth(initialTab="login"){
     mode.append(optUser,optAdmin);
     const col=collegePicker(colleges);
     const e=field("College email"),p=field("Password","password");
+    p.autocomplete=activeTab==="login"?"current-password":"new-password";
     const hint=el("p");hint.style.cssText="color:var(--muted);font-size:.95rem;margin-top:14px";
     const syncMode=()=>{
       const isAdmin=mode.value==="admin";
@@ -100,11 +101,13 @@ async function auth(initialTab="login"){
         if(!col.value().trim())return say("Please select your college.");
         if(mode.value==="admin"){
           const d=await api("admin/register",{phone:e.value,password:p.value,college_name:col.value()});
+          if(d.token){token=d.token;role=d.role;collegeName=d.college_name||col.value().trim();say(d.msg||"");show();return}
           say(d.msg);
           try{colleges=await api("colleges")}catch{}
           return;
         }
         const d=await api("register",{email:e.value,password:p.value,college_name:col.value()});
+        if(d.token){token=d.token;role=d.role;collegeName=d.college_name||col.value().trim();say(d.msg||"");show();return}
         say(d.msg);
         try{colleges=await api("colleges")}catch{}
       };

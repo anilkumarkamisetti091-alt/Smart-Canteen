@@ -67,6 +67,7 @@ async function auth(initialTab="login"){
     regTab.className="tab"+(activeTab==="register"?" active":"");
     const col=collegePicker(colleges);
     const e=field(activeTab==="login"?"Personal mobile number or admin email":"Personal mobile number"),p=field("Admin password","password");
+    p.autocomplete=activeTab==="login"?"current-password":"new-password";
     const back=el("p");back.className="hint";
     const link=el("a","← Back to unified portal");link.href="/";
     if(activeTab==="login"){
@@ -75,7 +76,7 @@ async function auth(initialTab="login"){
       back.append("Sign in to your own college's admin dashboard. ",link);
       body.append(col.el,e,p,el("button","Admin Log in",submit),back);
     }else{
-      const register=async()=>{if(!col.value().trim())return say("Please select your college.");const d=await api("admin/register",{phone:e.value,password:p.value,college_name:col.value()});say(d.msg);try{colleges=await api("colleges")}catch{}};
+      const register=async()=>{if(!col.value().trim())return say("Please select your college.");const d=await api("admin/register",{phone:e.value,password:p.value,college_name:col.value()});if(d.token){token=d.token;collegeName=d.college_name||col.value().trim();say(d.msg||"");show();return}say(d.msg);try{colleges=await api("colleges")}catch{}};
       p.addEventListener("keydown",ev=>{if(ev.key==="Enter")register()});
       back.append("Register directly with your college name and personal mobile number. ",link);
       body.append(col.el,e,p,el("button","Register",register),back);

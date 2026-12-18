@@ -66,7 +66,12 @@ function normalizeCollege(raw: unknown): [string, string] {
 }
 
 function normalizePhone(raw: unknown): string {
-  const phone = String(raw ?? "").replace(/\D+/g, "");
+  let phone = String(raw ?? "").replace(/\D+/g, "");
+  if (phone.length === 12 && phone.startsWith("91")) {
+    phone = phone.slice(2);
+  } else if (phone.length === 11 && phone.startsWith("0")) {
+    phone = phone.slice(1);
+  }
   if (phone.length < 8 || phone.length > 15) {
     throw new ApiError(400, "Enter a valid mobile number (8 to 15 digits).");
   }
@@ -128,6 +133,12 @@ async function adoptLegacyCollegeData(user: any, collegeName: string, collegeKey
   }
 }
 
+async function issueSession(userId: number, userRole: string, canteen: number | null, collegeName: string) {
+  const token = crypto.randomBytes(24).toString("base64url");
+  await db.sql`INSERT INTO sessions (token, "user", exp) VALUES (${sha(token)}, ${userId}, ${nowSec() + 8 * 3600})`;
+  return { token, role: userRole, canteen, college_name: collegeName };
+}
+
 async function authenticateAndIssueSession(
   user: any,
   password: string,
@@ -156,9 +167,7 @@ async function authenticateAndIssueSession(
     effectiveCollegeName = user.college_name || collegeName;
   }
   await ensureCollegePaymentModes(collegeKey);
-  const token = crypto.randomBytes(24).toString("base64url");
-  await db.sql`INSERT INTO sessions (token, "user", exp) VALUES (${sha(token)}, ${user.id}, ${nowSec() + 8 * 3600})`;
-  return { token, role: user.role, canteen: user.canteen, college_name: effectiveCollegeName };
+  return issueSession(user.id, user.role, user.canteen, effectiveCollegeName);
 }
 
 async function requireRole(req: Request, ...roles: string[]) {
@@ -385,12 +394,14 @@ async function route(req: Request, url: URL): Promise<Response> {
     const existing = await db.sql`SELECT 1 FROM users WHERE email = ${email} AND verified = 1 LIMIT 1`;
     if (existing.length) throw new ApiError(400, "Account exists. Log in.");
     await db.sql`DELETE FROM users WHERE email = ${email} AND verified = 0`;
-    await db.sql`
+    const [inserted] = await db.sql`
       INSERT INTO users (email, pw, role, verified, otp, college_name, college_key)
       VALUES (${email}, ${pwHash(password)}, 'student', 1, NULL, ${collegeName}, ${collegeKey})
+      RETURNING id
     `;
     await ensureCollegePaymentModes(collegeKey);
-    return Response.json({ msg: `Student registered for ${collegeName}. Log in now.` });
+    const session = await issueSession(inserted.id, "student", null, collegeName);
+    return Response.json({ ...session, msg: `Student registered for ${collegeName}.` });
   }
 
   if (m === "POST" && path === "/api/login") {
@@ -417,7 +428,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     const password = checkPassword(body.password);
     const [collegeName, collegeKey] = normalizeCollege(body.college_name);
     limit(`admin_reg${phone}`, 5);
-    const taken = await db.sql`SELECT 1 FROM users WHERE phone = ${phone} LIMIT 1`;
+    const taken = await db.sql`SELECT 1 FROM users WHERE phone = ${phone} OR phone = ${"91" + phone} LIMIT 1`;
     if (taken.length) throw new ApiError(400, "This mobile number is already registered. Log in.");
     const existingAdmin = await db.sql`
       SELECT 1 FROM users WHERE role = 'admin' AND college_key = ${collegeKey} AND phone IS NOT NULL LIMIT 1
@@ -441,7 +452,8 @@ async function route(req: Request, url: URL): Promise<Response> {
     `;
     await ensureCollegePaymentModes(collegeKey);
     await logEvent(inserted.id, "admin_phone_registered");
-    return Response.json({ msg: `Admin registered for ${collegeName} with personal mobile number. Log in now.` });
+    const session = await issueSession(inserted.id, "admin", null, collegeName);
+    return Response.json({ ...session, msg: `Admin registered for ${collegeName}.` });
   }
 
   if (m === "POST" && path === "/api/admin/login") {
@@ -456,7 +468,9 @@ async function route(req: Request, url: URL): Promise<Response> {
       rows = await db.sql`SELECT * FROM users WHERE email = ${identifier.toLowerCase()} AND role = 'admin' AND verified = 1 LIMIT 1`;
     } else {
       const phone = normalizePhone(identifier);
-      rows = await db.sql`SELECT * FROM users WHERE phone = ${phone} AND role = 'admin' AND verified = 1 LIMIT 1`;
+      rows = await db.sql`
+        SELECT * FROM users WHERE (phone = ${phone} OR phone = ${"91" + phone}) AND role = 'admin' AND verified = 1 LIMIT 1
+      `;
       if (!rows.length && adminPhoneEnv.length >= 8 && adminPhoneEnv.length <= 15 && safeEq(phone, adminPhoneEnv)) {
         rows = await db.sql`SELECT * FROM users WHERE role = 'admin' AND verified = 1 ORDER BY id LIMIT 1`;
       }

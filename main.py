@@ -388,6 +388,13 @@ def list_colleges():
     return [{"name": name, "key": key} for key, name in sorted(by_key.items(), key=lambda x: x[1].lower())]
 
 
+def issue_session(user_id: int, user_role: str, canteen, college_name: str):
+    """Create and persist a new 8-hour session token for an authenticated user."""
+    token = secrets.token_urlsafe(32)
+    q("INSERT INTO sessions VALUES(?,?,?)", sha(token), user_id, time.time() + 8 * 3600)
+    return {"token": token, "role": user_role, "canteen": canteen, "college_name": college_name}
+
+
 @app.post("/api/register")
 def register(c: Cred):
     email = c.email.strip().lower()
@@ -398,14 +405,16 @@ def register(c: Cred):
     if q("SELECT 1 FROM users WHERE email=? AND verified=1", email):
         raise HTTPException(400, "Account exists. Log in.")
     q("DELETE FROM users WHERE email=? AND verified=0", email)
-    q("INSERT INTO users(email,pw,role,verified,otp,college_name,college_key) VALUES(?,?,'student',1,NULL,?,?)",
-      email, pw_hash(c.password), college_name, college_key)
+    cur = q("INSERT INTO users(email,pw,role,verified,otp,college_name,college_key) VALUES(?,?,'student',1,NULL,?,?)",
+            email, pw_hash(c.password), college_name, college_key)
     conn = db()
     try:
         ensure_college_payment_modes(conn, college_key)
     finally:
         conn.close()
-    return {"msg": f"Student registered for {college_name}. Log in now."}
+    session = issue_session(cur.lastrowid, "student", None, college_name)
+    session["msg"] = f"Student registered for {college_name}."
+    return session
 
 @app.post("/api/verify")
 def verify(v: Otp):
@@ -441,14 +450,16 @@ def authenticate_and_issue_session(user_row, password: str, college_name: str, c
         ensure_college_payment_modes(conn, college_key)
     finally:
         conn.close()
-    token = secrets.token_urlsafe(32)
-    q("INSERT INTO sessions VALUES(?,?,?)", sha(token), user_row["id"], time.time() + 8 * 3600)
-    return {"token": token, "role": user_row["role"], "canteen": user_row["canteen"], "college_name": effective_college_name}
+    return issue_session(user_row["id"], user_row["role"], user_row["canteen"], effective_college_name)
 
 
 def normalize_phone(raw: str) -> str:
-    """Extract digits from a phone input and validate 8-15 digit length."""
+    """Extract digits from a phone input, strip Indian 0/91 prefix if 11-12 digits, and validate length."""
     phone = "".join(ch for ch in raw if ch.isdigit())
+    if len(phone) == 12 and phone.startswith("91"):
+        phone = phone[2:]
+    elif len(phone) == 11 and phone.startswith("0"):
+        phone = phone[1:]
     if not (8 <= len(phone) <= 15):
         raise HTTPException(400, "Enter a valid mobile number (8 to 15 digits).")
     return phone
@@ -475,7 +486,7 @@ def admin_register(c: AdminPhoneCred, authorization: str = Header("")):
     college_name, college_key = normalize_college(c.college_name)
     limit("admin_reg" + phone, 5)
     with lock:
-        if q("SELECT 1 FROM users WHERE phone=?", phone):
+        if q("SELECT 1 FROM users WHERE phone=? OR phone=?", phone, "91" + phone):
             raise HTTPException(400, "This mobile number is already registered. Log in.")
         if q("SELECT 1 FROM users WHERE role='admin' AND college_key=? AND phone IS NOT NULL", college_key):
             actor = q("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=? AND s.exp>?",
@@ -490,7 +501,9 @@ def admin_register(c: AdminPhoneCred, authorization: str = Header("")):
         finally:
             conn.close()
         log(cur.lastrowid, "admin_phone_registered")
-    return {"msg": f"Admin registered for {college_name} with personal mobile number. Log in now."}
+    session = issue_session(cur.lastrowid, "admin", None, college_name)
+    session["msg"] = f"Admin registered for {college_name}."
+    return session
 
 
 @app.post("/api/admin/login")
@@ -502,7 +515,7 @@ def admin_login(c: LoginCred):
         r = q("SELECT * FROM users WHERE email=? AND role='admin' AND verified=1", identifier.lower())
     else:
         phone = normalize_phone(identifier)
-        r = q("SELECT * FROM users WHERE phone=? AND role='admin' AND verified=1", phone)
+        r = q("SELECT * FROM users WHERE (phone=? OR phone=?) AND role='admin' AND verified=1", phone, "91" + phone)
         if not r and ADMIN_PHONE and 8 <= len(ADMIN_PHONE) <= 15 and hmac.compare_digest(phone, ADMIN_PHONE):
             r = q("SELECT * FROM users WHERE role='admin' AND verified=1 ORDER BY id LIMIT 1")
         if not r and not ADMIN_PHONE and not q("SELECT 1 FROM users WHERE role='admin' AND college_key=? AND phone IS NOT NULL", college_key):
