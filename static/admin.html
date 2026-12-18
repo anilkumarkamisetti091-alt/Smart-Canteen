@@ -1,0 +1,140 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Smart Canteen — Admin Portal</title>
+<style>
+:root{color-scheme:dark;--g:#38b887;--bg:#081a17;--panel:rgba(13,36,31,.88);--line:rgba(178,224,202,.16);--muted:#a9c2b8}
+*{box-sizing:border-box}
+body{font:16px/1.55 system-ui,sans-serif;max-width:920px;min-height:100vh;margin:auto;padding:clamp(20px,5vw,56px);color:#effaf4;background:radial-gradient(ellipse at 12% 8%,rgba(40,151,108,.25),transparent 36%),radial-gradient(ellipse at 92% 70%,rgba(29,102,85,.2),transparent 38%),linear-gradient(145deg,#071512,#0c211d 55%,#081713);background-attachment:fixed}
+body:before,body:after{content:"";position:fixed;z-index:-1;width:280px;height:280px;border-radius:50%;filter:blur(75px);opacity:.2;pointer-events:none}
+body:before{top:12%;right:5%;background:#32bd88}
+body:after{bottom:4%;left:5%;background:#dca95e}
+h1{color:#8ce0b6;font-size:clamp(2.2rem,6vw,3.6rem);line-height:1.05;letter-spacing:-.045em;margin:0}
+body>p:first-of-type{color:var(--muted);font-size:1.05rem;margin:12px 0 28px}
+#app{padding:clamp(18px,4vw,32px);border:1px solid var(--line);border-radius:20px;background:var(--panel);box-shadow:0 24px 80px #020b08aa;backdrop-filter:blur(16px)}
+input,button,select{font:inherit;padding:10px 14px;margin:4px 4px 4px 0;border-radius:10px;border:1px solid var(--line);color:#effaf4;background:#112b24}
+input::placeholder{color:#89a59a}
+button{background:linear-gradient(135deg,#299b70,#207651);border:0;font-weight:650;cursor:pointer;transition:transform .16s,filter .16s}
+button:hover{filter:brightness(1.12);transform:translateY(-1px)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #8ce0b6;outline-offset:2px}
+.row{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid var(--line);padding:10px 0}
+#msg{font-weight:600;min-height:1.5em;overflow-wrap:anywhere;color:#f5d894}
+h2{color:#a7e8c5;margin:26px 0 10px}
+a{color:#8ce0b6;text-decoration:none;font-weight:600}
+a:hover{text-decoration:underline}
+.hint{color:var(--muted);font-size:.95rem;margin-top:12px}
+.tabs{display:flex;gap:8px;margin-bottom:18px}
+.tab{background:#112b24;border:1px solid var(--line);color:var(--muted)}
+.tab.active{background:linear-gradient(135deg,#299b70,#207651);border-color:transparent;color:#effaf4}
+.badge{display:inline-block;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:#112b24;color:#a7e8c5;font-weight:600;margin-right:8px}
+@media(max-width:600px){.row{align-items:flex-start;flex-wrap:wrap}#app input{max-width:100%}}
+</style></head><body>
+<h1>Admin Portal</h1><p>Smart Canteen administration. Manage canteens, menus, reports, and security events.</p><p id="msg" role="status"></p><main id="app"></main>
+<script>
+let token="",collegeName="";const app=document.getElementById("app"),msg=document.getElementById("msg");
+const say=t=>msg.textContent=t;
+async function api(path,body,method){
+  const r=await fetch("/api/"+path,{method:method||(body?"POST":"GET"),headers:{"Content-Type":"application/json",Authorization:token},body:body&&JSON.stringify(body)});
+  const d=await r.json();
+  if(!r.ok){say(typeof d.detail==="string"?d.detail:"Check your input (password needs 8+ characters)");throw 0}
+  return d}
+function el(tag,text,fn){const e=document.createElement(tag);if(text)e.textContent=text;if(fn)e.onclick=fn;return e}
+function row(text,...x){const d=el("div");d.className="row";d.append(el("span",text),...x);app.append(d)}
+function field(ph,type){const i=el("input");i.placeholder=ph;i.type=type||"text";return i}
+function collegePicker(colleges){
+  const wrap=el("div"),sel=el("select"),inp=field("Enter college name");
+  wrap.style.margin="6px 0";
+  const def=el("option","-- Select college --");def.value="";sel.append(def);
+  for(const c of colleges){const o=el("option",c.name);o.value=c.name;sel.append(o)}
+  const other=el("option","Other / Enter college name");other.value="__other__";sel.append(other);
+  const sync=()=>{inp.hidden=sel.value!=="__other__"};
+  sel.onchange=sync;
+  sync();
+  wrap.append(sel,inp);
+  return {el:wrap,value:()=>sel.value==="__other__"?inp.value:sel.value};
+}
+async function auth(initialTab="login"){
+  app.replaceChildren();
+  let colleges=[];
+  try{colleges=await api("colleges")}catch{}
+  let activeTab=initialTab;
+  const tabs=el("div");tabs.className="tabs";
+  const loginTab=el("button","Login",()=>{activeTab="login";say("");renderForm()});
+  const regTab=el("button","Register",()=>{activeTab="register";say("");renderForm()});
+  tabs.append(loginTab,regTab);
+  const body=el("div");
+  app.append(tabs,body);
+  function renderForm(){
+    body.replaceChildren();
+    loginTab.className="tab"+(activeTab==="login"?" active":"");
+    regTab.className="tab"+(activeTab==="register"?" active":"");
+    const col=collegePicker(colleges);
+    const e=field(activeTab==="login"?"Personal mobile number or admin email":"Personal mobile number"),p=field("Admin password","password");
+    const back=el("p");back.className="hint";
+    const link=el("a","← Back to unified portal");link.href="/";
+    if(activeTab==="login"){
+      const submit=async()=>{if(!col.value().trim())return say("Please select your college.");const d=await api("admin/login",{identifier:e.value,password:p.value,college_name:col.value()});token=d.token;collegeName=d.college_name||col.value().trim();say("");show()};
+      p.addEventListener("keydown",ev=>{if(ev.key==="Enter")submit()});
+      back.append("Sign in to your own college's admin dashboard. ",link);
+      body.append(col.el,e,p,el("button","Admin Log in",submit),back);
+    }else{
+      const register=async()=>{if(!col.value().trim())return say("Please select your college.");const d=await api("admin/register",{phone:e.value,password:p.value,college_name:col.value()});say(d.msg);try{colleges=await api("colleges")}catch{}};
+      p.addEventListener("keydown",ev=>{if(ev.key==="Enter")register()});
+      back.append("Register directly with your college name and personal mobile number. ",link);
+      body.append(col.el,e,p,el("button","Register",register),back);
+    }
+  }
+  renderForm();
+}
+async function show(){
+  const [orders,menu,canteens,paymentModes,payInfo,report,events]=await Promise.all([api("orders"),api("menu"),api("canteens"),api("admin/payment-modes"),api("payment-details"),api("admin/report"),api("events")]);
+  const topBar=el("div");topBar.style.marginBottom="12px";
+  const badge=el("span","College: "+(collegeName||"Campus")+" · ADMIN");badge.className="badge";
+  topBar.append(badge,el("button","Refresh",show),el("button","Log out",()=>{token="";collegeName="";say("");auth()}));
+  app.replaceChildren(topBar);
+  app.append(el("h2","Admin Personal Bank & QR Scanner (Admin only)"));
+  const holder=field("Account holder name");holder.value=payInfo.holder_name||"";
+  const upi=field("Personal UPI ID (e.g. name@bank)");upi.value=payInfo.upi_id||"";
+  const bank=field("Bank name");bank.value=payInfo.bank_name||"";
+  const acct=field("Bank account number");acct.value=payInfo.account_number||"";
+  const ifsc=field("IFSC code");ifsc.value=payInfo.ifsc||"";
+  const fileIn=el("input");fileIn.type="file";fileIn.accept="image/png,image/jpeg,image/webp";
+  const readScanner=()=>new Promise((res,rej)=>{const f=fileIn.files[0];if(!f)return res(null);const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(new Error("Could not read file"));r.readAsDataURL(f)});
+  if(payInfo.has_scanner){const img=el("img");img.src=payInfo.scanner_data_url;img.alt="Current admin QR scanner";img.style.cssText="max-width:180px;border-radius:10px;display:block;margin:8px 0;background:#fff;padding:6px";app.append(img)}
+  app.append(holder,upi,bank,acct,ifsc,el("div","Upload QR scanner image (PNG/JPG/WebP): "),fileIn,
+    el("button","Save bank & scanner",async()=>{const scanner_data_url=await readScanner();await api("admin/payment-account",{holder_name:holder.value,upi_id:upi.value,bank_name:bank.value,account_number:acct.value,ifsc:ifsc.value,scanner_data_url,clear_scanner:false},"PUT");await show();say("Admin bank & scanner details saved.")}),
+    el("button","Remove scanner",async()=>{fileIn.value="";await api("admin/payment-account",{holder_name:holder.value,upi_id:upi.value,bank_name:bank.value,account_number:acct.value,ifsc:ifsc.value,clear_scanner:true},"PUT");await show();say("Scanner image removed.")}));
+  app.append(el("h2","Payment modes (Admin only)"));
+  for(const m of paymentModes){
+    row(m.label+" ("+(m.enabled?"Accepted":"Disabled")+")",
+      el("button",m.enabled?"Disable":"Enable",async()=>{await api("admin/payment-modes/"+m.code,{enabled:!m.enabled},"PUT");show()}));
+  }
+  app.append(el("h2","Canteen & item names"));
+  const canteenNames=Object.fromEntries(canteens.map(c=>[c.id,c.name]));
+  const canteenSelect=el("select");
+  for(const c of canteens){const option=el("option",c.name);option.value=c.id;canteenSelect.append(option)}
+  for(const c of canteens)row("Canteen · "+c.name,el("button","Rename",async()=>{const name=prompt("Canteen name",c.name);if(name!==null){await api("admin/canteens/"+c.id,{name},"PUT");show()}}));
+  for(const f of menu){const cname=canteenNames[f.canteen]||"Canteen";row(cname+" · "+f.name+", ₹"+f.price,
+    el("button","Edit",async()=>{const name=prompt("Food item name",f.name);if(name===null)return;const price=prompt("Price in rupees",f.price);if(price===null)return;await api("admin/food/"+f.id,{name,price:+price,available:!!f.available},"PUT");show()}),
+    el("button","Remove",async()=>{if(confirm("Remove "+f.name+" from "+cname+"?")){await api("admin/food/"+f.id,null,"DELETE");show()}}));}
+  const itemName=field("Food item name"),itemPrice=field("Price","number");itemPrice.min=1;itemPrice.max=1000;
+  const addArgs=[itemName,itemPrice,el("button","Add item",async()=>{const qs=canteenSelect.value?"?canteen="+canteenSelect.value:"";await api("admin/food"+qs,{name:itemName.value,price:+itemPrice.value});show()})];
+  if(canteenSelect.options.length)addArgs.unshift(canteenSelect);
+  app.append(...addArgs);
+  app.append(el("h2","Report"));
+  for(const x of report)row(x.name,el("span",x.orders+" orders, ₹"+x.cash+" paid"));
+  const n=field("Canteen name");
+  app.append(n,el("button","Add canteen",async()=>{await api("admin/canteens",{name:n.value});show()}));
+  app.append(el("h2","Orders"));
+  if(!orders.length)app.append(el("p","No orders yet."));
+  const act=(id,a)=>async()=>{await api("orders/"+id+"/"+a,null,"POST");show()};
+  for(const o of orders){
+    const btns=[];
+    if(o.status==="placed")btns.push(el("button","Start preparing",act(o.id,"preparing")));
+    if(o.status==="preparing")btns.push(el("button","Mark ready",act(o.id,"ready")));
+    if(o.status==="ready")btns.push(el("button","Mark collected",act(o.id,"collected")));
+    if(!o.paid&&o.status!=="cancelled")btns.push(el("button","Mark paid",async()=>{await api("admin/orders/"+o.id+"/paid",{},"POST");show()}));
+    row("#"+o.id+" "+o.items+", ₹"+o.total+", pickup "+o.pickup_at+" ("+o.status+", "+(o.payment_mode||"cash")+(o.payment_ref?", ref "+o.payment_ref:"")+", "+(o.paid?"paid":"unpaid")+")",...btns);
+  }
+  app.append(el("h2","Security events"));
+  for(const x of events)row(x.at+" "+x.kind+" "+(x.email||""));
+}
+auth();
+</script></body></html>

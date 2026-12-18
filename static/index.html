@@ -19,12 +19,16 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 #msg{font-weight:600;min-height:1.5em;overflow-wrap:anywhere;color:#f5d894}
 h2{color:#a7e8c5;margin:26px 0 10px}
 .cart-total{margin:16px 0;padding:16px;border:1px solid rgba(140,224,182,.24);border-radius:12px;background:rgba(44,131,92,.14);font-size:1.1rem;font-weight:700}
+.tabs{display:flex;gap:8px;margin-bottom:18px}
+.tab{background:#112b24;border:1px solid var(--line);color:var(--muted)}
+.tab.active{background:linear-gradient(135deg,#299b70,#207651);border-color:transparent;color:#effaf4}
+.badge{display:inline-block;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:#112b24;color:#a7e8c5;font-weight:600;margin-right:8px}
 @media(max-width:600px){.row{align-items:flex-start;flex-wrap:wrap}.row input{width:70px}#app input:not([data-id]){max-width:100%}}
 </style></head><body>
 <h1>Smart Canteen</h1><p>Fresh picks, less waiting. Book your food before you reach the counter.</p><p id="msg" role="status"></p><main id="app"></main>
 <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <script>
-let token="",role="";const app=document.getElementById("app"),msg=document.getElementById("msg");
+let token="",role="",collegeName="";const app=document.getElementById("app"),msg=document.getElementById("msg");
 const say=t=>msg.textContent=t;
 async function api(path,body,method){
   const r=await fetch("/api/"+path,{method:method||(body?"POST":"GET"),headers:{"Content-Type":"application/json",Authorization:token},body:body&&JSON.stringify(body)});
@@ -34,62 +38,201 @@ async function api(path,body,method){
 function el(tag,text,fn){const e=document.createElement(tag);if(text)e.textContent=text;if(fn)e.onclick=fn;return e}
 function row(text,...x){const d=el("div");d.className="row";d.append(el("span",text),...x);app.append(d)}
 function field(ph,type){const i=el("input");i.placeholder=ph;i.type=type||"text";return i}
-function auth(){
-  app.replaceChildren();const e=field("College email or admin mobile number"),p=field("Password","password"),o=field("OTP");
-  const otpStep=el("div");otpStep.hidden=true;let verified=false;
-  const verifyButton=el("button","Verify OTP",async()=>{if(verifyButton.disabled)return;verifyButton.disabled=true;try{const d=await api("verify",{email:e.value,otp:o.value});verified=true;o.value="";otpStep.hidden=true;say(d.msg)}finally{verifyButton.disabled=verified}});
-  otpStep.append(o,verifyButton);
-  app.append(e,p,el("button","Log in",async()=>{const d=await api("login",{identifier:e.value,password:p.value});token=d.token;role=d.role;say("");show()}),
-  el("button","Register",async()=>{const d=await api("register",{email:e.value,password:p.value});if(d.otp){o.value=d.otp;otpStep.hidden=false;say("Demo OTP: "+d.otp+" — entered below; valid for 5 minutes.")}else say("Registration submitted.")}),otpStep)}
+function collegePicker(colleges){
+  const wrap=el("div"),sel=el("select"),inp=field("Enter college name");
+  wrap.style.margin="6px 0";
+  const def=el("option","-- Select college --");def.value="";sel.append(def);
+  for(const c of colleges){const o=el("option",c.name);o.value=c.name;sel.append(o)}
+  const other=el("option","Other / Enter college name");other.value="__other__";sel.append(other);
+  const sync=()=>{inp.hidden=sel.value!=="__other__"};
+  sel.onchange=sync;
+  sync();
+  wrap.append(sel,inp);
+  return {el:wrap,value:()=>sel.value==="__other__"?inp.value:sel.value};
+}
+async function auth(initialTab="login"){
+  app.replaceChildren();
+  let colleges=[];
+  try{colleges=await api("colleges")}catch{}
+  let activeTab=initialTab;
+  const tabs=el("div");tabs.className="tabs";
+  const loginTab=el("button","Login",()=>{activeTab="login";say("");renderForm()});
+  const regTab=el("button","Register",()=>{activeTab="register";say("");renderForm()});
+  tabs.append(loginTab,regTab);
+  const body=el("div");
+  app.append(tabs,body);
+  function renderForm(){
+    body.replaceChildren();
+    loginTab.className="tab"+(activeTab==="login"?" active":"");
+    regTab.className="tab"+(activeTab==="register"?" active":"");
+    const mode=el("select");
+    const optUser=el("option","Student");optUser.value="user";
+    const optAdmin=el("option","Admin");optAdmin.value="admin";
+    mode.append(optUser,optAdmin);
+    const col=collegePicker(colleges);
+    const e=field("College email"),p=field("Password","password");
+    const hint=el("p");hint.style.cssText="color:var(--muted);font-size:.95rem;margin-top:14px";
+    const syncMode=()=>{
+      const isAdmin=mode.value==="admin";
+      if(activeTab==="login"){
+        e.placeholder=isAdmin?"Personal mobile number or admin email":"College email";
+        hint.replaceChildren();
+        const portal=el("a","/admin");portal.href="/admin";portal.style.cssText="color:#8ce0b6;font-weight:600;text-decoration:none";
+        hint.append(isAdmin?"Sign in to your own college's admin dashboard. Direct link: ":"Sign in to view your own college's canteen items and orders.",isAdmin?portal:"");
+      }else{
+        e.placeholder=isAdmin?"Personal mobile number":"College email";
+        hint.textContent=isAdmin?"Register your college admin account directly with your college name and personal mobile number.":"Register as a student for your own college using your email and college name.";
+      }
+    };
+    mode.onchange=()=>{say("");syncMode()};
+    syncMode();
+    if(activeTab==="login"){
+      const doLogin=async()=>{
+        if(!col.value().trim())return say("Please select your college.");
+        const path=mode.value==="admin"?"admin/login":"login";
+        const d=await api(path,{identifier:e.value,password:p.value,college_name:col.value()});
+        token=d.token;role=d.role;collegeName=d.college_name||col.value().trim();say("");show();
+      };
+      p.addEventListener("keydown",ev=>{if(ev.key==="Enter")doLogin()});
+      body.append(mode,col.el,e,p,el("button","Log in",doLogin),hint);
+    }else{
+      const doRegister=async()=>{
+        if(!col.value().trim())return say("Please select your college.");
+        if(mode.value==="admin"){
+          const d=await api("admin/register",{phone:e.value,password:p.value,college_name:col.value()});
+          say(d.msg);
+          try{colleges=await api("colleges")}catch{}
+          return;
+        }
+        const d=await api("register",{email:e.value,password:p.value,college_name:col.value()});
+        say(d.msg);
+        try{colleges=await api("colleges")}catch{}
+      };
+      p.addEventListener("keydown",ev=>{if(ev.key==="Enter")doRegister()});
+      body.append(mode,col.el,e,p,el("button","Register",doRegister),hint);
+    }
+  }
+  renderForm();
+}
 async function show(){
-  const orders=await api("orders"),menu=await api("menu"),slots=role==="student"?await api("slots"):[],report=role==="admin"?await api("admin/report"):[],events=role==="admin"?await api("events"):[];
-  app.replaceChildren(el("button","Refresh",show),el("button","Log out",()=>{token="";say("");auth()}));
+  const [orders,menu,slots,paymentModes,payInfo,report,events]=await Promise.all([
+    api("orders"),
+    api("menu"),
+    role==="student"?api("slots"):Promise.resolve([]),
+    role==="student"?api("payment-modes"):(role==="admin"?api("admin/payment-modes"):Promise.resolve([])),
+    (role==="student"||role==="admin")?api("payment-details"):Promise.resolve({configured:false}),
+    role==="admin"?api("admin/report"):Promise.resolve([]),
+    role==="admin"?api("events"):Promise.resolve([])
+  ]);
+  const topBar=el("div");topBar.style.marginBottom="12px";
+  const badge=el("span","College: "+(collegeName||"Campus")+" · "+role.toUpperCase());badge.className="badge";
+  topBar.append(badge,el("button","Refresh",show),el("button","Log out",()=>{token="";role="";collegeName="";say("");auth()}));
+  app.replaceChildren(topBar);
   if(role==="student"){
-    let last;
+    app.append(el("h2","Canteen Items"));
+    if(!menu.length)app.append(el("p","No canteen items available yet."));
     for(const f of menu){
-      if(f.canteen!==last){last=f.canteen;app.append(el("h2",f.canteen_name))}
       const n=field("Qty","number");n.min=0;n.max=5;n.dataset.id=f.id;n.dataset.c=f.canteen;n.disabled=!f.available;row(f.name+", ₹"+f.price+(f.available?"":" (sold out)"),n)}
-    const sel=el("select");for(const s of slots){const o=el("option",menu.find(f=>f.canteen===s.canteen)?.canteen_name+" at "+s.time);o.value=s.id;o.dataset.c=s.canteen;sel.append(o)}
+    const sel=el("select");for(const s of slots){const o=el("option",s.time);o.value=s.id;o.dataset.c=s.canteen;sel.append(o)}
     row("Pickup time (passed times book for tomorrow)",sel);
+    const paySel=el("select");for(const m of paymentModes){const o=el("option",m.label);o.value=m.code;paySel.append(o)}
+    row("Payment mode",paySel.options.length?paySel:el("span","No payment modes enabled by admin"));
     const cart=el("div");cart.className="cart-total";const cartLines=el("div"),cartTotal=el("strong");cart.append(el("h2","Your cart"),cartLines,cartTotal);
-    const updateTotal=()=>{const chosen=[...app.querySelectorAll("input[data-id]")].filter(i=>+i.value>0);const amount=chosen.reduce((sum,i)=>sum+menu.find(f=>f.id===+i.dataset.id).price*Math.min(+i.value,5),0);
+    const payBox=el("div");payBox.className="cart-total";payBox.hidden=true;
+    const payInfoBody=el("div"),refInput=field("Payment / UTR reference (optional)");
+    payBox.append(el("h2","Admin Personal Bank / Scanner"),payInfoBody,refInput);
+    let currentAmount=0;
+    const placeBtn=el("button","Place order");
+    const syncPayBox=()=>{
+      const needsScanner=["upi","card","netbanking"].includes(paySel.value);
+      payBox.hidden=!needsScanner;
+      if(needsScanner){
+        payInfoBody.replaceChildren();
+        if(!payInfo.configured){
+          payInfoBody.append(el("p","Admin has not uploaded their personal bank scanner or bank details yet. Choose Cash at Counter or ask Admin to configure it."));
+          refInput.hidden=true;
+        }else{
+          refInput.hidden=false;
+          if(payInfo.has_scanner){const img=el("img");img.src=payInfo.scanner_data_url;img.alt="Admin payment QR scanner";img.style.cssText="max-width:220px;width:100%;border-radius:12px;display:block;margin:10px 0;background:#fff;padding:6px";payInfoBody.append(img)}
+          if(payInfo.holder_name)payInfoBody.append(el("div","Account holder: "+payInfo.holder_name));
+          if(payInfo.upi_id)payInfoBody.append(el("div","UPI ID: "+payInfo.upi_id));
+          if(payInfo.bank_name)payInfoBody.append(el("div","Bank: "+payInfo.bank_name));
+          if(payInfo.account_number)payInfoBody.append(el("div","Account No: "+payInfo.account_number));
+          if(payInfo.ifsc)payInfoBody.append(el("div","IFSC: "+payInfo.ifsc));
+          payInfoBody.append(el("strong","Amount to pay: ₹"+currentAmount));
+        }
+      }
+      placeBtn.disabled=!paySel.options.length||!menu.length||(needsScanner&&!payInfo.configured);
+    };
+    const updateTotal=()=>{const chosen=[...app.querySelectorAll("input[data-id]")].filter(i=>+i.value>0);currentAmount=chosen.reduce((sum,i)=>sum+menu.find(f=>f.id===+i.dataset.id).price*Math.min(+i.value,5),0);
       cartLines.replaceChildren();for(const input of chosen){const food=menu.find(f=>f.id===+input.dataset.id);cartLines.append(el("div",food.name+" × "+input.value+" · ₹"+food.price*+input.value))}
-      cartTotal.textContent=chosen.length?"Cart total · ₹"+amount:"Your cart is empty";
+      cartTotal.textContent=chosen.length?"Cart total · ₹"+currentAmount:"Your cart is empty";
       const canteens=new Set(chosen.map(i=>i.dataset.c));[...sel.options].forEach(option=>option.hidden=canteens.size===1&&option.dataset.c!==[...canteens][0]);
       if(canteens.size===1&&sel.selectedOptions[0]?.dataset.c!==[...canteens][0])sel.value=sel.querySelector("option[data-c='"+[...canteens][0]+"']")?.value||sel.value;
-      if(canteens.size>1)say("Choose items from one canteen per order.")};
+      if(canteens.size>1)say("Choose items from one group per order.");
+      syncPayBox()};
+    paySel.onchange=syncPayBox;
     app.querySelectorAll("input[data-id]").forEach(i=>i.addEventListener("input",updateTotal));
-    updateTotal();app.append(cart);
-    app.append(el("button","Pay online and place order",async()=>{
+    updateTotal();app.append(cart,payBox);
+    placeBtn.onclick=async()=>{
       const items=[...app.querySelectorAll("input[data-id]")].filter(i=>+i.value>0).map(i=>({id:+i.dataset.id,qty:+i.value}));
       if(!items.length)return say("Choose a quantity first");
-      if(new Set(items.map(i=>app.querySelector("input[data-id='"+i.id+"']").dataset.c)).size!==1)return say("Choose items from one canteen per order.");
+      if(!sel.value)return say("No pickup slots available yet.");
+      if(!paySel.value)return say("No payment modes are enabled by admin.");
+      if(new Set(items.map(i=>app.querySelector("input[data-id='"+i.id+"']").dataset.c)).size!==1)return say("Please place separate orders for these items.");
+      if(paySel.value!=="razorpay"){
+        const placed=await api("orders",{items,slot:+sel.value,payment_mode:paySel.value,payment_ref:refInput.value});
+        await show();
+        return say("Order #"+placed.id+", ₹"+placed.total+" ("+placed.payment_mode.toUpperCase()+"). Pickup code: "+placed.code+" — pending admin payment confirmation.");
+      }
       if(!window.Razorpay)return say("Payment checkout unavailable. Check your internet connection and try again.");
-      const d=await api("payments/create",{items,slot:+sel.value});
+      const d=await api("payments/create",{items,slot:+sel.value,payment_mode:"razorpay"});
       const checkout=new window.Razorpay({key:d.key_id,amount:d.amount,currency:d.currency,name:"Smart Canteen",description:"Online food order",order_id:d.razorpay_order_id,
         handler:async response=>{const paid=await api("payments/verify",response);await show();say("Payment successful. Order #"+paid.id+", ₹"+paid.total+". Pickup code: "+paid.code)},
         modal:{ondismiss:()=>say("Payment cancelled. Your order was not placed.")}});
       checkout.on("payment.failed",event=>say(event.error?.description||"Payment failed. Your order was not placed."));
-      checkout.open()}))}
-  if(role==="vendor"){const c=field("Pickup code");app.append(el("br"),c,el("button","Verify pickup and hand over",async()=>{const d=await api("redeem",{code:c.value});await show();say(d.msg)}))}
-  if(role==="admin"){app.append(el("h2","Canteen menus"));
+      checkout.open()};
+    app.append(placeBtn)}
+  if(role==="admin"){
+    app.append(el("h2","Admin Personal Bank & QR Scanner (Admin only)"));
+    const holder=field("Account holder name");holder.value=payInfo.holder_name||"";
+    const upi=field("Personal UPI ID (e.g. name@bank)");upi.value=payInfo.upi_id||"";
+    const bank=field("Bank name");bank.value=payInfo.bank_name||"";
+    const acct=field("Bank account number");acct.value=payInfo.account_number||"";
+    const ifsc=field("IFSC code");ifsc.value=payInfo.ifsc||"";
+    const fileIn=el("input");fileIn.type="file";fileIn.accept="image/png,image/jpeg,image/webp";
+    const readScanner=()=>new Promise((res,rej)=>{const f=fileIn.files[0];if(!f)return res(null);const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(new Error("Could not read file"));r.readAsDataURL(f)});
+    if(payInfo.has_scanner){const img=el("img");img.src=payInfo.scanner_data_url;img.alt="Current admin QR scanner";img.style.cssText="max-width:180px;border-radius:10px;display:block;margin:8px 0;background:#fff;padding:6px";app.append(img)}
+    app.append(holder,upi,bank,acct,ifsc,el("div","Upload QR scanner image (PNG/JPG/WebP): "),fileIn,
+      el("button","Save bank & scanner",async()=>{const scanner_data_url=await readScanner();await api("admin/payment-account",{holder_name:holder.value,upi_id:upi.value,bank_name:bank.value,account_number:acct.value,ifsc:ifsc.value,scanner_data_url,clear_scanner:false},"PUT");await show();say("Admin bank & scanner details saved.")}),
+      el("button","Remove scanner",async()=>{fileIn.value="";await api("admin/payment-account",{holder_name:holder.value,upi_id:upi.value,bank_name:bank.value,account_number:acct.value,ifsc:ifsc.value,clear_scanner:true},"PUT");await show();say("Scanner image removed.")}));
+    app.append(el("h2","Payment modes (Admin only)"));
+    for(const m of paymentModes){
+      row(m.label+" ("+(m.enabled?"Accepted":"Disabled")+")",
+        el("button",m.enabled?"Disable":"Enable",async()=>{await api("admin/payment-modes/"+m.code,{enabled:!m.enabled},"PUT");show()}))}
+    app.append(el("h2","Canteen & item names"));
     const canteens=await api("canteens");
+    const canteenNames=Object.fromEntries(canteens.map(c=>[c.id,c.name]));
     const canteenSelect=el("select");for(const c of canteens){const option=el("option",c.name);option.value=c.id;canteenSelect.append(option)}
     for(const c of canteens)row("Canteen · "+c.name,el("button","Rename",async()=>{const name=prompt("Canteen name",c.name);if(name!==null){await api("admin/canteens/"+c.id,{name},"PUT");show()}}));
-    for(const f of menu)row(f.canteen_name+" · "+f.name+", ₹"+f.price,
+    for(const f of menu){const cname=canteenNames[f.canteen]||"Canteen";row(cname+" · "+f.name+", ₹"+f.price,
       el("button","Edit",async()=>{const name=prompt("Food item name",f.name);if(name===null)return;const price=prompt("Price in rupees",f.price);if(price===null)return;await api("admin/food/"+f.id,{name,price:+price,available:!!f.available},"PUT");show()}),
-      el("button","Remove",async()=>{if(confirm("Remove "+f.name+" from "+f.canteen_name+"?")){await api("admin/food/"+f.id,null,"DELETE");show()}}));
+      el("button","Remove",async()=>{if(confirm("Remove "+f.name+" from "+cname+"?")){await api("admin/food/"+f.id,null,"DELETE");show()}}))}
     const itemName=field("Food item name"),itemPrice=field("Price","number");itemPrice.min=1;itemPrice.max=1000;
-    app.append(canteenSelect,itemName,itemPrice,el("button","Add item to selected canteen",async()=>{await api("admin/food?canteen="+canteenSelect.value,{name:itemName.value,price:+itemPrice.value});show()}));
-    app.append(el("h2","Report"));for(const x of report)row(x.name,el("span",x.orders+" orders, ₹"+x.cash+" paid online"));
-    const n=field("Canteen name"),e=field("staff@college.edu"),p=field("Staff password","password");app.append(n,e,p,el("button","Add canteen",async()=>{await api("admin/canteens",{name:n.value,email:e.value,password:p.value});show()}))}
+    const addArgs=[itemName,itemPrice,el("button","Add item",async()=>{const qs=canteenSelect.value?"?canteen="+canteenSelect.value:"";await api("admin/food"+qs,{name:itemName.value,price:+itemPrice.value});show()})];
+    if(canteenSelect.options.length)addArgs.unshift(canteenSelect);
+    app.append(...addArgs);
+    app.append(el("h2","Report"));for(const x of report)row(x.name,el("span",x.orders+" orders, ₹"+x.cash+" paid"));
+    const n=field("Canteen name");app.append(n,el("button","Add canteen",async()=>{await api("admin/canteens",{name:n.value});show()}))}
   app.append(el("h2","Orders"));
   if(!orders.length)app.append(el("p","No orders yet."));
   const act=(id,a)=>async()=>{await api("orders/"+id+"/"+a,null,"POST");show()};
   for(const o of orders){const b=[];
-    if(role==="vendor"&&o.status==="placed")b.push(el("button","Start preparing",act(o.id,"preparing")));
-    if(role==="vendor"&&o.status==="preparing")b.push(el("button","Mark ready",act(o.id,"ready")));
-    row("#"+o.id+" "+o.items+", ₹"+o.total+", pickup "+o.pickup_at+" ("+o.status+", "+(o.paid?"paid online":"unpaid")+")",...b)}
+    if(role==="admin"&&o.status==="placed")b.push(el("button","Start preparing",act(o.id,"preparing")));
+    if(role==="admin"&&o.status==="preparing")b.push(el("button","Mark ready",act(o.id,"ready")));
+    if(role==="admin"&&o.status==="ready")b.push(el("button","Mark collected",act(o.id,"collected")));
+    if(role==="admin"&&!o.paid&&o.status!=="cancelled")b.push(el("button","Mark paid",async()=>{await api("admin/orders/"+o.id+"/paid",{},"POST");show()}));
+    row("#"+o.id+" "+o.items+", ₹"+o.total+", pickup "+o.pickup_at+" ("+o.status+", "+(o.payment_mode||"cash")+(o.payment_ref?", ref "+o.payment_ref:"")+", "+(o.paid?"paid":"unpaid")+")",...b)}
   if(role==="admin"){app.append(el("h2","Security events"));for(const x of events)row(x.at+" "+x.kind+" "+(x.email||""))}}
 auth();
 </script></body></html>
