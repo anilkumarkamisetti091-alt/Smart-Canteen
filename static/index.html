@@ -1,0 +1,95 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Smart Canteen</title>
+<style>
+:root{color-scheme:dark;--g:#38b887;--bg:#081a17;--panel:rgba(13,36,31,.88);--line:rgba(178,224,202,.16);--muted:#a9c2b8}
+*{box-sizing:border-box}
+body{font:16px/1.55 system-ui,sans-serif;max-width:920px;min-height:100vh;margin:auto;padding:clamp(20px,5vw,56px);color:#effaf4;background:radial-gradient(ellipse at 12% 8%,rgba(40,151,108,.25),transparent 36%),radial-gradient(ellipse at 92% 70%,rgba(29,102,85,.2),transparent 38%),linear-gradient(145deg,#071512,#0c211d 55%,#081713);background-attachment:fixed}
+body:before,body:after{content:"";position:fixed;z-index:-1;width:280px;height:280px;border-radius:50%;filter:blur(75px);opacity:.2;pointer-events:none}
+body:before{top:12%;right:5%;background:#32bd88}
+body:after{bottom:4%;left:5%;background:#dca95e}
+h1{color:#8ce0b6;font-size:clamp(2.4rem,7vw,4.2rem);line-height:1.05;letter-spacing:-.045em;margin:0}
+body>p:first-of-type{color:var(--muted);font-size:1.08rem;margin:12px 0 28px}
+#app{padding:clamp(18px,4vw,32px);border:1px solid var(--line);border-radius:20px;background:var(--panel);box-shadow:0 24px 80px #020b08aa;backdrop-filter:blur(16px)}
+input,button,select{font:inherit;padding:10px 14px;margin:4px 4px 4px 0;border-radius:10px;border:1px solid var(--line);color:#effaf4;background:#112b24}
+input::placeholder{color:#89a59a}
+button{background:linear-gradient(135deg,#299b70,#207651);border:0;font-weight:650;cursor:pointer;transition:transform .16s,filter .16s}
+button:hover{filter:brightness(1.12);transform:translateY(-1px)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #8ce0b6;outline-offset:2px}
+.row{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid var(--line);padding:10px 0}
+.row input{width:76px}
+#msg{font-weight:600;min-height:1.5em;overflow-wrap:anywhere;color:#f5d894}
+h2{color:#a7e8c5;margin:26px 0 10px}
+.cart-total{margin:16px 0;padding:16px;border:1px solid rgba(140,224,182,.24);border-radius:12px;background:rgba(44,131,92,.14);font-size:1.1rem;font-weight:700}
+@media(max-width:600px){.row{align-items:flex-start;flex-wrap:wrap}.row input{width:70px}#app input:not([data-id]){max-width:100%}}
+</style></head><body>
+<h1>Smart Canteen</h1><p>Fresh picks, less waiting. Book your food before you reach the counter.</p><p id="msg" role="status"></p><main id="app"></main>
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script>
+let token="",role="";const app=document.getElementById("app"),msg=document.getElementById("msg");
+const say=t=>msg.textContent=t;
+async function api(path,body,method){
+  const r=await fetch("/api/"+path,{method:method||(body?"POST":"GET"),headers:{"Content-Type":"application/json",Authorization:token},body:body&&JSON.stringify(body)});
+  const d=await r.json();
+  if(!r.ok){say(typeof d.detail==="string"?d.detail:"Check your input (password needs 8+ characters)");throw 0}
+  return d}
+function el(tag,text,fn){const e=document.createElement(tag);if(text)e.textContent=text;if(fn)e.onclick=fn;return e}
+function row(text,...x){const d=el("div");d.className="row";d.append(el("span",text),...x);app.append(d)}
+function field(ph,type){const i=el("input");i.placeholder=ph;i.type=type||"text";return i}
+function auth(){
+  app.replaceChildren();const e=field("College email or admin mobile number"),p=field("Password","password"),o=field("OTP");
+  const otpStep=el("div");otpStep.hidden=true;let verified=false;
+  const verifyButton=el("button","Verify OTP",async()=>{if(verifyButton.disabled)return;verifyButton.disabled=true;try{const d=await api("verify",{email:e.value,otp:o.value});verified=true;o.value="";otpStep.hidden=true;say(d.msg)}finally{verifyButton.disabled=verified}});
+  otpStep.append(o,verifyButton);
+  app.append(e,p,el("button","Log in",async()=>{const d=await api("login",{identifier:e.value,password:p.value});token=d.token;role=d.role;say("");show()}),
+  el("button","Register",async()=>{const d=await api("register",{email:e.value,password:p.value});if(d.otp){o.value=d.otp;otpStep.hidden=false;say("Demo OTP: "+d.otp+" — entered below; valid for 5 minutes.")}else say("Registration submitted.")}),otpStep)}
+async function show(){
+  const orders=await api("orders"),menu=await api("menu"),slots=role==="student"?await api("slots"):[],report=role==="admin"?await api("admin/report"):[],events=role==="admin"?await api("events"):[];
+  app.replaceChildren(el("button","Refresh",show),el("button","Log out",()=>{token="";say("");auth()}));
+  if(role==="student"){
+    let last;
+    for(const f of menu){
+      if(f.canteen!==last){last=f.canteen;app.append(el("h2",f.canteen_name))}
+      const n=field("Qty","number");n.min=0;n.max=5;n.dataset.id=f.id;n.dataset.c=f.canteen;n.disabled=!f.available;row(f.name+", ₹"+f.price+(f.available?"":" (sold out)"),n)}
+    const sel=el("select");for(const s of slots){const o=el("option",menu.find(f=>f.canteen===s.canteen)?.canteen_name+" at "+s.time);o.value=s.id;o.dataset.c=s.canteen;sel.append(o)}
+    row("Pickup time (passed times book for tomorrow)",sel);
+    const cart=el("div");cart.className="cart-total";const cartLines=el("div"),cartTotal=el("strong");cart.append(el("h2","Your cart"),cartLines,cartTotal);
+    const updateTotal=()=>{const chosen=[...app.querySelectorAll("input[data-id]")].filter(i=>+i.value>0);const amount=chosen.reduce((sum,i)=>sum+menu.find(f=>f.id===+i.dataset.id).price*Math.min(+i.value,5),0);
+      cartLines.replaceChildren();for(const input of chosen){const food=menu.find(f=>f.id===+input.dataset.id);cartLines.append(el("div",food.name+" × "+input.value+" · ₹"+food.price*+input.value))}
+      cartTotal.textContent=chosen.length?"Cart total · ₹"+amount:"Your cart is empty";
+      const canteens=new Set(chosen.map(i=>i.dataset.c));[...sel.options].forEach(option=>option.hidden=canteens.size===1&&option.dataset.c!==[...canteens][0]);
+      if(canteens.size===1&&sel.selectedOptions[0]?.dataset.c!==[...canteens][0])sel.value=sel.querySelector("option[data-c='"+[...canteens][0]+"']")?.value||sel.value;
+      if(canteens.size>1)say("Choose items from one canteen per order.")};
+    app.querySelectorAll("input[data-id]").forEach(i=>i.addEventListener("input",updateTotal));
+    updateTotal();app.append(cart);
+    app.append(el("button","Pay online and place order",async()=>{
+      const items=[...app.querySelectorAll("input[data-id]")].filter(i=>+i.value>0).map(i=>({id:+i.dataset.id,qty:+i.value}));
+      if(!items.length)return say("Choose a quantity first");
+      if(new Set(items.map(i=>app.querySelector("input[data-id='"+i.id+"']").dataset.c)).size!==1)return say("Choose items from one canteen per order.");
+      if(!window.Razorpay)return say("Payment checkout unavailable. Check your internet connection and try again.");
+      const d=await api("payments/create",{items,slot:+sel.value});
+      const checkout=new window.Razorpay({key:d.key_id,amount:d.amount,currency:d.currency,name:"Smart Canteen",description:"Online food order",order_id:d.razorpay_order_id,
+        handler:async response=>{const paid=await api("payments/verify",response);await show();say("Payment successful. Order #"+paid.id+", ₹"+paid.total+". Pickup code: "+paid.code)},
+        modal:{ondismiss:()=>say("Payment cancelled. Your order was not placed.")}});
+      checkout.on("payment.failed",event=>say(event.error?.description||"Payment failed. Your order was not placed."));
+      checkout.open()}))}
+  if(role==="vendor"){const c=field("Pickup code");app.append(el("br"),c,el("button","Verify pickup and hand over",async()=>{const d=await api("redeem",{code:c.value});await show();say(d.msg)}))}
+  if(role==="admin"){app.append(el("h2","Canteen menus"));
+    const canteens=await api("canteens");
+    const canteenSelect=el("select");for(const c of canteens){const option=el("option",c.name);option.value=c.id;canteenSelect.append(option)}
+    for(const c of canteens)row("Canteen · "+c.name,el("button","Rename",async()=>{const name=prompt("Canteen name",c.name);if(name!==null){await api("admin/canteens/"+c.id,{name},"PUT");show()}}));
+    for(const f of menu)row(f.canteen_name+" · "+f.name+", ₹"+f.price,
+      el("button","Edit",async()=>{const name=prompt("Food item name",f.name);if(name===null)return;const price=prompt("Price in rupees",f.price);if(price===null)return;await api("admin/food/"+f.id,{name,price:+price,available:!!f.available},"PUT");show()}),
+      el("button","Remove",async()=>{if(confirm("Remove "+f.name+" from "+f.canteen_name+"?")){await api("admin/food/"+f.id,null,"DELETE");show()}}));
+    const itemName=field("Food item name"),itemPrice=field("Price","number");itemPrice.min=1;itemPrice.max=1000;
+    app.append(canteenSelect,itemName,itemPrice,el("button","Add item to selected canteen",async()=>{await api("admin/food?canteen="+canteenSelect.value,{name:itemName.value,price:+itemPrice.value});show()}));
+    app.append(el("h2","Report"));for(const x of report)row(x.name,el("span",x.orders+" orders, ₹"+x.cash+" paid online"));
+    const n=field("Canteen name"),e=field("staff@college.edu"),p=field("Staff password","password");app.append(n,e,p,el("button","Add canteen",async()=>{await api("admin/canteens",{name:n.value,email:e.value,password:p.value});show()}))}
+  app.append(el("h2","Orders"));
+  if(!orders.length)app.append(el("p","No orders yet."));
+  const act=(id,a)=>async()=>{await api("orders/"+id+"/"+a,null,"POST");show()};
+  for(const o of orders){const b=[];
+    if(role==="vendor"&&o.status==="placed")b.push(el("button","Start preparing",act(o.id,"preparing")));
+    if(role==="vendor"&&o.status==="preparing")b.push(el("button","Mark ready",act(o.id,"ready")));
+    row("#"+o.id+" "+o.items+", ₹"+o.total+", pickup "+o.pickup_at+" ("+o.status+", "+(o.paid?"paid online":"unpaid")+")",...b)}
+  if(role==="admin"){app.append(el("h2","Security events"));for(const x of events)row(x.at+" "+x.kind+" "+(x.email||""))}}
+auth();
+</script></body></html>
